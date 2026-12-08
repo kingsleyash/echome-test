@@ -19,13 +19,19 @@ let buffSelect = [];
 let buffVol = [];
 let scaleSelect = [];
 let loadFile = [];
+let folderInput = [];
+let folderButton = [];
+let fileButton = [];
+let filesLoaded = [];
+let userBufferNames = [];
+let sensorNames = [];
 
 let loading = 0;
 let prev_time = 0;
 
 let m=0;
 
-const bufferId = "user";
+//const bufferId = "user";
 
 const characteristicsUUID = {
 	pitch:"19b10011-e8f2-537e-4f6c-d104768a1214",
@@ -82,18 +88,25 @@ function connectSensor(i) {
 
 		onDisconnected[i]=(function() {
 		  console.log("Device got disconnected: "+sensor_nums[i]);
+			midiOn[i] = 0;
+			sendToMax(i, "midi_on", 0);
+			buffOn[i] = 0;
+			sendToMax(i, "buff_on", 0);
 		});
 
 		handlePitches[i]=(function(data){
-      sendToMax(i,"tilt",Number(data));
+			sensorData[i].aPitch = Number(data);
+      sendToMax(i,"tilt",sensorData[i].aPitch);
 			//sendToMax((sensor_nums[i]*5)+" "+Number(data));
 		});
 		handleRolls[i]=(function(data){
-      		sendToMax(i,"roll", Number(data));
+					sensorData[i].aRoll = Number(data);
+      		sendToMax(i,"roll", sensorData[i].aRoll);
 			//sendToMax(((sensor_nums[i]*5)+1)+" "+Number(data));
 		});
 		handleYaws[i]=(function(data){
-      		sendToMax(i,"yaw", Number(data));
+					sensorData[i].aYaw = Number(data);
+      		sendToMax(i,"yaw", sensorData[i].aYaw);
 			//sendToMax(((sensor_nums[i]*5)+2)+" "+Number(data));
 		});
 		handleData[i] = function(data) {
@@ -102,27 +115,38 @@ function connectSensor(i) {
 		    //console.log("TYPE:", typeof data);
 		    //console.log("CONSTRUCTOR:", data?.constructor?.name);
 		    //console.log("BYTE LENGTH:", data?.byteLength);
-		
+
 		    const imu = decodeIMU(data);
-		
+
 		    if (!imu) return;
 
-			sensorData[i].accelX = imu.accelX;
-    		sensorData[i].accelY = imu.accelY;
-    		sensorData[i].accelZ = imu.accelZ;
+			//sensorData[i].gyroX = imu.gyroX;
+			//sensorData[i].gyroY = imu.gyroY;
+			//sensorData[i].gyroZ = imu.gyroZ;
 
-    		sensorData[i].gyroX = imu.gyroX;
-    		sensorData[i].gyroY = imu.gyroY;
-    		sensorData[i].gyroZ = imu.gyroZ;
-		
-		    sendToMax(i, "accelX", imu.accelX);
-		    sendToMax(i, "accelY", imu.accelY);
-		    sendToMax(i, "accelZ", imu.accelZ);
-		
-		    sendToMax(i, "gyroX", imu.gyroX);
-		    sendToMax(i, "gyroY", imu.gyroY);
-		    sendToMax(i, "gyroZ", imu.gyroZ);
-		
+			//sensorData[i].accelX = imu.accelX;
+			//sensorData[i].accelY = imu.accelY;
+			//sensorData[i].accelZ = imu.accelZ;
+
+			sensorData[i].sPitch = imu.sPitch;
+			sensorData[i].sRoll = imu.sRoll;
+			sensorData[i].sYaw = imu.sYaw;
+
+			sensorData[i].buttonA = imu.buttonA;
+
+			//sendToMax(i, "accelX", imu.accelX);
+			//sendToMax(i, "accelY", imu.accelY);
+			//sendToMax(i, "accelZ", imu.accelZ);
+
+			//sendToMax(i, "gyroX", imu.gyroX);
+			//sendToMax(i, "gyroY", imu.gyroY);
+			//sendToMax(i, "gyroZ", imu.gyroZ);
+
+			sendToMax(i, "sPitch", imu.sPitch);
+			sendToMax(i, "sRoll", imu.sRoll);
+			sendToMax(i, "sYaw", imu.sYaw);
+
+			sendToMax(i, "buttonA", imu.buttonA);
 		    //sendToMax(i, "timestamp", imu.timestamp);
 		};
 
@@ -150,11 +174,11 @@ function decodeIMU(data) {
         return null;
     }
 
-    if (view.byteLength < 16) {
+    if (view.byteLength < 23) {
         console.error(
             "IMU packet is only",
             view.byteLength,
-            "bytes"
+            "bytes; expected 17"
         );
         return null;
     }
@@ -169,14 +193,21 @@ function decodeIMU(data) {
     const gyroY = view.getInt16(12, true) / 10.0;
     const gyroZ = view.getInt16(14, true) / 10.0;
 
+	const sRoll  = view.getInt16(17, true) / 100.0;
+	const sPitch = view.getInt16(19, true) / 100.0;
+	const sYaw   = view.getInt16(21, true) / 100.0;
+
+	//console.log(sPitch+' '+sRoll+' '+sYaw);
+
+    // Front blue button: 1 = pressed, 0 = released
+    const buttonA = view.getUint8(16);
+
     return {
         timestamp,
-        accelX,
-        accelY,
-        accelZ,
-        gyroX,
-        gyroY,
-        gyroZ
+        accelX,accelY,accelZ,
+        gyroX,gyroY,gyroZ,
+				sPitch,sRoll,sYaw,
+        buttonA
     };
 }
 
@@ -225,6 +256,10 @@ let s = function(p) {
 
 	p.windowResized = function() {
 		p.resizeCanvas(innerWidth, innerHeight);
+		  // Reposition the existing controls
+  		repositionInputs();
+		  // Redraw using the new dimensions
+  		p.redraw();
 	}
 
 
@@ -239,15 +274,23 @@ let s = function(p) {
 
 	for (let i=0; i<num_sensors; i++) {
 	    connectSensor(i);
+			sensorNames[i]= 'sensor '+sensor_nums[i];
 	    midiOn[i]=0;
 	    buffOn[i]=0;
-		sensorData[i] = {
-	        accelX: 0,
-	        accelY: 0,
-	        accelZ: 0,
-	        gyroX: 0,
-	        gyroY: 0,
-	        gyroZ: 0
+			sensorData[i] = {
+	        //accelX: 0,
+	        //accelY: 0,
+	        //accelZ: 0,
+	        //gyroX: 0,
+	        //gyroY: 0,
+	        //gyroZ: 0,
+					sPitch: 0,
+					sRoll: 0,
+					sYaw: 0,
+					buttonA: 0,
+					aPitch: 64,
+					aRoll: 64,
+					aYaw: 64,
 	    };
     }
 
@@ -290,12 +333,12 @@ let s = function(p) {
 	function drawLoadingscreen(){
 			p.strokeWeight(0);
 			p.fill(255, 255, 255, 200);
-			p.rect(0, 0, innerWidth, innerHeight);
+			p.rect(innerWidth/4, innerHeight/4, innerWidth/2, innerHeight/2);
 
 			p.textSize(24);
 			p.fill(0, 102, 153);
 			p.textAlign(p.CENTER, p.CENTER);
-			p.text('Loading sounds and instruments for sensor '+ (loading+1)+' out of '+num_sensors, innerWidth/2, (innerHeight/2)+70);
+			p.text('Loading sounds and instruments for sensor '+ (loading+1)+' out of '+num_sensors, innerWidth/2, (innerHeight/2)-70);
 
 			p.textSize(64);
 			p.fill(0, 102, 153);
@@ -311,225 +354,539 @@ let s = function(p) {
       p.textSize(48);
       p.fill(0, 102, 153);
       p.strokeWeight(0);
-      p.textAlign(p.LEFT, p.CENTER);
-      p.text('echome web', 30, 50);
-  }
-
-  function drawCircle(){
-      p.fill(0,0,0);
-      p.strokeWeight(10);
-      if(context.state !== "running"){
-        p.stroke(200, 0, 0);
-      } else {
-        p.stroke(0, 200, 0);
-      }
-      p.push();
-      p.translate((innerWidth/2)+100, innerHeight/2);
-      p.circle(0, 0, innerHeight/6);
-
-      p.textSize(20);
-      p.fill(0, 102, 153);
-      p.strokeWeight(0);
       p.textAlign(p.CENTER, p.CENTER);
-      p.text('audio', 0, -20);
-      if(context.state !== "running"){
-        p.text('off', 0, 20);
-      } else {
-        p.text('on', 0, 20);
-      }
+      p.text('echome web', innerWidth/2, 50);
   }
 
-function drawSensors(){
+	function getCircleScale() {
+    return Math.min(1, innerHeight / 800, innerWidth / 1000);
+	}
 
-    for(let i = 0; i < num_sensors; i++){
+	function drawCircle() {
+    const scale = getCircleScale();
 
-        let x = 250 * p.sin(i * (p.TWO_PI / num_sensors));
-        let y = 250 * p.cos(i * (p.TWO_PI / num_sensors));
+    p.push();
 
-        p.push();
-        p.translate(x, -y);
+    p.translate(innerWidth / 2, innerHeight / 2 - 50);
 
-        // -------------------------
-        // Sensor circle
-        // -------------------------
+    p.fill(0, 0, 0);
 
-		p.fill(0,0,0);
-
-        if(myBLE[i].isConnected()){
-            p.stroke(0, 255, 0);
-        }else{
-            p.stroke(255, 0, 0);
-        }
-		
-        p.strokeWeight(2);
-        p.circle(0, 0, 100);
-
-
-        // -------------------------
-        // Sensor number
-        // -------------------------
-
-        p.noStroke();
-        p.fill(0, 102, 153);
-        p.textSize(30);
-        p.textAlign(p.CENTER, p.CENTER);
-        p.text(sensor_nums[i], 0, 0);
-
-
-        // -------------------------
-        // Draw sensor display lines
-        // -------------------------
-
-	drawCircularBar(
-    	sensorData[i].accelX,
-    	ACCEL_MAX,
-    	43,
-    	2
-	);
-
-	drawCircularBar(
-	    sensorData[i].accelY,
-	    ACCEL_MAX,
-	    40,
-	    2
-	);
-	
-	drawCircularBar(
-	    sensorData[i].accelZ,
-	    ACCEL_MAX,
-	    37,
-	    2
-	);
-
-	drawCircularBar(
-	    sensorData[i].gyroX,
-	    GYRO_MAX,
-	    43,
-	    2,
-	    true
-	);
-	
-	drawCircularBar(
-	    sensorData[i].gyroY,
-	    GYRO_MAX,
-	    40,
-	    2,
-	    true
-	);
-	
-	drawCircularBar(
-	    sensorData[i].gyroZ,
-	    GYRO_MAX,
-	    37,
-	    2,
-	    true
-	);
-
-
-        p.pop();
+    if (context.state !== "running") {
+        p.stroke(200, 0, 0);
+    } else {
+        p.stroke(0, 200, 0);
     }
+
+    p.strokeWeight(5 * scale);
+    p.circle(0, 0, (innerHeight / 6) * scale);
+
+    p.textSize(20 * scale);
+    p.fill(0, 102, 153);
+    p.noStroke();
+    p.textAlign(p.CENTER, p.CENTER);
+
+    p.text('audio', 0, -20 * scale);
+
+    if (context.state !== "running") {
+        p.text('off', 0, 20 * scale);
+    } else {
+        p.text('on', 0, 20 * scale);
+    }
+
+    //p.pop();
+	}
+
+	function drawSensors() {
+
+	    const scale = getCircleScale();
+
+	    for (let i = 0; i < num_sensors; i++) {
+
+	        let x = (innerWidth/7) * scale * p.sin(i * (p.TWO_PI / num_sensors));
+	        let y = (innerHeight/6) * scale * p.cos(i * (p.TWO_PI / num_sensors));
+
+	        p.push();
+
+	        p.translate(x, -y);
+
+	        // Sensor circle
+
+	        p.fill(0, 0, 0);
+
+	        if (myBLE[i].isConnected()) {
+	            p.stroke(0, 255, 0);
+	        } else {
+	            p.stroke(255, 0, 0);
+	        }
+
+	        p.strokeWeight(2 * scale);
+	        p.circle(0, 0, 100 * scale);
+
+	        // Sensor number
+
+	        p.noStroke();
+	        p.fill(0, 102, 153);
+	        p.textSize(30 * scale);
+	        p.textAlign(p.CENTER, p.CENTER);
+	        p.text(sensor_nums[i], 0, 0);
+
+	        // Sensor display lines
+
+	        drawCircularBar(
+	            sensorData[i].sPitch,
+	            180,
+	            43 * scale,
+	            2 * scale
+	        );
+
+	        drawCircularBar(
+	            sensorData[i].sRoll,
+	            360,
+	            40 * scale,
+	            2 * scale
+	        );
+
+	        drawCircularBar(
+	            sensorData[i].sYaw,
+	            360,
+	            37 * scale,
+	            2 * scale
+	        );
+
+	        drawCircularBar(
+	            sensorData[i].aPitch - 64,
+	            127,
+	            43 * scale,
+	            2 * scale,
+	            true
+	        );
+
+	        drawCircularBar(
+	            sensorData[i].aRoll - 64,
+	            127,
+	            40 * scale,
+	            2 * scale,
+	            true
+	        );
+
+	        drawCircularBar(
+	            sensorData[i].aYaw - 64,
+	            127,
+	            37 * scale,
+	            2 * scale,
+	            true
+	        );
+
+	        p.pop();
+	    }
+			p.pop();
+	}
+
+
+function drawConnections() {
+
+	    const scale = getCircleScale();
+
+	    for (let i = 0; i < num_sensors; i++) {
+
+	        let x = (innerWidth/7) * scale * p.sin(i * (p.TWO_PI / num_sensors));
+	        let y = (innerHeight/6) * scale * p.cos(i * (p.TWO_PI / num_sensors));
+
+	        p.strokeWeight(2 * scale);
+
+	        if (myBLE[i].isConnected() && context.state == "running") {
+	            p.stroke(0, 255, 0);
+	        } else {
+	            p.stroke(255, 0, 0);
+	        }
+
+	        p.line(
+	            (innerWidth / 2) + x,
+	            (innerHeight / 2) - y - 50,
+	            innerWidth / 2,
+	            (innerHeight / 2) - 50
+	        );
+	    }
+	}
+
+/*function getSensorLayout() {
+  const margin = 10;
+  const gap = 8;
+  const bottomMargin = 20;
+
+  const availableWidth = innerWidth - 2 * margin;
+
+  // Limit box width to the width used when there are 4 sensors
+  const maxBoxWidth =
+    (availableWidth - gap * 3) / 4;
+
+  const boxWidth = Math.min(
+    maxBoxWidth,
+    (availableWidth - gap * (num_sensors - 1)) / num_sensors
+  );
+
+  const boxHeight = Math.min(200, innerHeight * 0.3);
+  const scale = Math.min(1, boxWidth / 200, boxHeight / 200);
+  const boxY = innerHeight - boxHeight - bottomMargin;
+
+  return {
+    margin,
+    gap,
+    boxWidth,
+    boxHeight,
+    scale,
+    boxY
+  };
+}
+*/
+
+function getSensorLayout() {
+
+  const margin = 50;
+  const gap = 8;
+
+  const boxHeight = (innerHeight - 2 * margin) / 4;
+  const boxWidth = innerWidth / 4;
+
+  const scale = Math.min(1, boxWidth / 200, boxHeight / 200);
+
+  return {
+    margin,
+    gap,
+    boxWidth,
+    boxHeight,
+    scale
+  };
 }
 
-  function drawConnections() {
-    for(i=0; i<num_sensors; i++) {
-      let x = 100+250*p.sin(i*(p.TWO_PI/num_sensors)); //calculate xPos
-      let y = 250*p.cos(i*(p.TWO_PI/num_sensors)); //calculate yPos
-      p.strokeWeight(2);
-      if((i<num_sensors)&&myBLE[i].isConnected()&&(context.state == "running")){
-        p.stroke(p.color(0, 255, 0));
-        p.line((innerWidth/2)+x, (innerHeight/2)-y, 100+innerWidth/2, innerHeight/2);
-        }else{
-        p.stroke(p.color(255, 0, 0));
-        p.line((innerWidth/2)+x, (innerHeight/2)-y, 100+innerWidth/2, innerHeight/2);
-      }
 
+/***************************************/
+//     DRAW INPUT CONTROLS             //
+/***************************************/
+
+function drawInputs() {
+
+  const { margin, boxWidth, boxHeight, scale } = getSensorLayout();
+
+  for (let i = 0; i < num_sensors; i++) {
+
+    // Determine sensor position
+    const column = Math.floor(i / 4);
+    const row = i % 4;
+
+    const x = column === 0
+      ? margin
+      : innerWidth - boxWidth - margin;
+
+    const y = margin+ row * boxHeight;
+
+    // Control dimensions
+    const padding = 5 * scale;
+    const colWidth = (boxWidth - 4 * padding) / 4;
+
+    const leftX = x + boxWidth * 0.25 - colWidth / 2;
+    const rightX = x + boxWidth * 0.75 - colWidth / 2;
+
+    const controlHeight = 20 * scale;
+    const rowGap = 5 * scale;
+
+    // Controls start below the indicators
+    const startY = y + 130 * scale;
+
+    // MIDI instrument
+    midiSelect[i] = p.createSelect();
+    midiSelect[i].position(leftX, startY);
+    midiSelect[i].size(colWidth*2, controlHeight);
+
+    midiSelect[i].option('Harp', 0);
+    midiSelect[i].option('Piano', 1);
+    midiSelect[i].option('Celesta', 2);
+    midiSelect[i].option('Xylophone', 3);
+    midiSelect[i].option('Cello', 4);
+    midiSelect[i].option('Accordion', 5);
+    midiSelect[i].option('Guitar', 6);
+    midiSelect[i].option('Percussion', 7);
+
+    midiSelect[i].changed(() => {
+      current_sensor = i;
+      midiChanged();
+    });
+
+    midiSelect[i].hide();
+
+    // MIDI volume
+    midiVol[i] = p.createSlider(0, 1, 1, 0.01);
+    midiVol[i].position(leftX, startY + controlHeight + rowGap);
+    midiVol[i].size(3 * colWidth);
+    midiVol[i].hide();
+
+    // Scale
+    scaleSelect[i] = p.createSelect();
+    scaleSelect[i].position(
+      leftX,
+      startY + 2 * (controlHeight + rowGap)
+    );
+    scaleSelect[i].size(colWidth*2, controlHeight);
+
+    scaleSelect[i].option('Major', 0);
+    scaleSelect[i].option('Minor', 1);
+    scaleSelect[i].option('Iwato', 2);
+    scaleSelect[i].option('Pentatonic', 3);
+    scaleSelect[i].option('Niavent', 4);
+    scaleSelect[i].option('Blues', 5);
+
+    scaleSelect[i].changed(() => {
+      current_sensor = i;
+      scaleChanged();
+    });
+
+    scaleSelect[i].hide();
+
+    // Buffer selection
+    buffSelect[i] = p.createSelect();
+    buffSelect[i].position(rightX, startY);
+    buffSelect[i].size(colWidth*2, controlHeight);
+
+    buffSelect[i].option('Garden', 0);
+    buffSelect[i].option('Birds', 1);
+    buffSelect[i].option('Meanwood', 2);
+    buffSelect[i].option('Ancra', 3);
+    buffSelect[i].option('Feedbackclick', 4);
+    buffSelect[i].option('Hardwet', 5);
+    buffSelect[i].option('Intiband', 6);
+
+    buffSelect[i].changed(() => {
+      current_sensor = i;
+      buffChanged();
+    });
+
+    buffSelect[i].hide();
+
+    // Folder selection input
+    folderInput[i] = p.createFileInput(function() {}, true);
+
+    folderInput[i].elt.setAttribute("webkitdirectory", "");
+    folderInput[i].elt.setAttribute("directory", "");
+
+    folderInput[i].elt.addEventListener("change", function() {
+      processFolder(i);
+    });
+
+    folderInput[i].hide();
+
+    folderButton[i] = p.createButton("Add Folder");
+    folderButton[i].position(
+      rightX,
+      startY + 3 * (controlHeight + rowGap)
+    );
+    folderButton[i].size(colWidth * 2, controlHeight);
+
+    folderButton[i].mousePressed(() => {
+      folderInput[i].elt.click();
+    });
+
+		folderButton[i].hide();
+
+		filesLoaded[i]=0;
+    // Individual file selection
+    loadFile[i] = p.createFileInput(function(file) {
+
+      const bufferName = "user" + filesLoaded[i];
+
+      processFile(file, bufferName, i, file.name);
+
+      filesLoaded[i]++;
+
+    });
+
+    loadFile[i].hide();
+
+    fileButton[i] = p.createButton("Add File");
+    fileButton[i].position(
+      rightX,
+      startY + 2 * (controlHeight + rowGap)
+    );
+    fileButton[i].size(colWidth * 2, controlHeight);
+
+    fileButton[i].mousePressed(() => {
+      loadFile[i].elt.click();
+    });
+
+		fileButton[i].hide();
+
+  }
+
+  repositionInputs();
+}
+
+function repositionInputs() {
+
+  const { margin, boxWidth, boxHeight, scale } = getSensorLayout();
+
+  for (let i = 0; i < num_sensors; i++) {
+
+    // Determine sensor position
+    const column = Math.floor(i / 4);
+    const row = i % 4;
+
+    const x = column === 0
+      ? margin
+      : innerWidth - boxWidth - margin;
+
+    const y = margin + row * boxHeight;
+
+    // Control dimensions
+    const padding = 5 * scale;
+    const colWidth = (boxWidth - 4 * padding) / 4;
+    const controlWidth = colWidth * 1.8;
+    const controlHeight = 19 * scale;
+
+    // Horizontal layout
+    const horizontalGap = 2 * padding;
+    const totalWidth = controlWidth * 2 + horizontalGap;
+
+    const leftX = x + (boxWidth - totalWidth) / 2;
+    const rightX = leftX + controlWidth + horizontalGap;
+
+    // Increased vertical gap
+    const rowGap = 7 * scale;
+
+    // Shift controls down by the additional gap
+    const startY = y + 120 * scale;
+
+    // MIDI instrument
+    midiSelect[i].position(leftX, startY);
+    midiSelect[i].size(controlWidth, controlHeight);
+
+    // Buffer selection
+    buffSelect[i].position(rightX, startY);
+    buffSelect[i].size(controlWidth, controlHeight);
+
+    // Scale
+    scaleSelect[i].position(
+      leftX,
+      startY + controlHeight + rowGap
+    );
+    scaleSelect[i].size(controlWidth, controlHeight);
+
+    // File button
+    fileButton[i].position(
+      rightX,
+      startY + controlHeight + rowGap
+    );
+    fileButton[i].size(controlWidth, controlHeight);
+
+    // Folder button
+    folderButton[i].position(
+      rightX,
+      startY + 2 * (controlHeight + rowGap)
+    );
+    folderButton[i].size(controlWidth, controlHeight);
+
+    // MIDI volume - full width below folder button
+    midiVol[i].position(
+      leftX,
+      startY + 3 * (controlHeight + rowGap)
+    );
+    midiVol[i].size(controlWidth * 2 + horizontalGap);
+
+  }
+}
+
+/***************************************/
+//     PROCESS FILES AND FOLDERS        //
+/***************************************/
+
+function processFolder(sensor) {
+
+    const files = Array.from(folderInput[sensor].elt.files);
+    files.sort((a, b) => a.name.localeCompare(b.name));
+
+    // Replace existing user files
+    userBufferNames[sensor] = [];
+    filesLoaded[sensor] = 0;
+
+    // Remove existing user buffer options
+    updateBufferSelect(sensor);
+
+    files.forEach(file => {
+
+        if (file.type.startsWith("audio/")) {
+
+            //const bufferName = "user" + filesLoaded[sensor];
+
+            processFile(file, null, sensor, file.name);
+
+            //filesLoaded[sensor]++;
+        }
+    });
+}
+
+function processFile(file, bufferName, sensor, filename) {
+
+    // Initialise if necessary
+    if (!userBufferNames[sensor]) {
+        userBufferNames[sensor] = [];
     }
-  }
 
-  function drawInputs(){
-    for(i=0; i<num_sensors; i++){
-        midiSelect[i] = p.createSelect();
-        midiSelect[i].position(70, 550);
-        midiSelect[i].option('Harp', 0);
-        midiSelect[i].option('Piano', 1);
-        midiSelect[i].option('Celesta', 2);
-        midiSelect[i].option('Xylophone', 3);
-        midiSelect[i].option('Cello', 4);
-        midiSelect[i].option('Accordion', 5);
-        midiSelect[i].option('Guitar', 6);
-        midiSelect[i].option('Percussion', 7);
-        midiSelect[i].changed(midiChanged);
-        midiSelect[i].hide();
+    if (filesLoaded[sensor] === undefined) {
+        filesLoaded[sensor] = 0;
+    }
 
-        buffSelect[i] = p.createSelect();
-        buffSelect[i].position(170, 550);
-        buffSelect[i].option('Garden', 0);
-        buffSelect[i].option('Birds', 1);
-        buffSelect[i].option('Meanwood', 2);
-        buffSelect[i].option('Ancra', 3);
-        buffSelect[i].option('Feedbackclick', 4);
-        buffSelect[i].option('Hardwet', 5);
-        buffSelect[i].option('Intiband', 6);
-        buffSelect[i].option('User', 7);
-        buffSelect[i].changed(buffChanged);
-        buffSelect[i].hide();
+    // If no buffer name supplied, use the next available one
+    if (!bufferName) {
+        bufferName = "user" + filesLoaded[sensor];
+    }
 
-        midiVol[i] = p.createSlider(0, 1, 1, 0.01);
-        midiVol[i].position(65, 580);
-        midiVol[i].size(90);
-        midiVol[i].hide();
+    console.log("Sensor " + sensor + ": " + filename + " -> " + bufferName);
 
-        buffVol[i] = p.createSlider(0, 1, 1, 0.01);
-        buffVol[i].position(175, 580);
-        buffVol[i].size(90);
-        buffVol[i].hide();
+    const sound = p.loadSound(file, function(sound) {
+        onceLoaded(sound, bufferName, sensor);
+    });
 
-				scaleSelect[i] = p.createSelect();
-        scaleSelect[i].position(70, 620);
-				scaleSelect[i].option('Major', 0);
-				scaleSelect[i].option('Minor', 1);
-				scaleSelect[i].option('Iwato', 2);
-				scaleSelect[i].option('Pentatonic', 3);
-				scaleSelect[i].option('Niavent', 4);
-				scaleSelect[i].option('Blues', 5);
-				scaleSelect[i].changed(scaleChanged);
-				scaleSelect[i].hide();
+    // Add filename to menu
+    if (filename) {
+        userBufferNames[sensor].push(filename);
+        updateBufferSelect(sensor);
+    }
 
-				loadFile[i] = p.createFileInput(processFile);
-				loadFile[i].position(180, 618);
-				loadFile[i].hide();
-  }
+    filesLoaded[sensor]++;
+}
 
-    // Create a slider and place it at the top of the canvas.
-    slider = p.createSlider(0, 1, 1, 0.01);
-    slider.position(50, 360);
-    slider.size(230);
-		slider.hide();
-  }
 
-	function processFile(file) {
-		//const objectURL = URL.createObjectURL(file);
-		console.log("Loaded: " + file.name + " " + file.type + " " + file.data);
-		const sound = p.loadSound(file, onceLoaded);
-	}
+function onceLoaded(sound, bufferName, sensor) {
+    const reader = new FileReader();
+    reader.readAsArrayBuffer(sound.getBlob());
 
-	function onceLoaded(e){
-				//e.play();
-				const reader = new FileReader();
-				reader.readAsArrayBuffer(e.getBlob());
-				//console.log("LOADING", reader.readyState); // readyState will be 1
+    reader.onloadend = () => {
+        context.decodeAudioData(reader.result, function(buffer) {
+            twiceLoaded(buffer, bufferName, sensor);
+        });
+    };
+}
 
-				reader.onloadend = () => {
-				  console.log("Data File Loaded", reader.readyState); // readyState will be 2
-					// Decode the received Data as an AudioBuffer
-					const audioBuf = context.decodeAudioData(reader.result, twiceLoaded);
-				};
-	}
+function twiceLoaded(buffer, bufferName, sensor) {
+    device[sensor].setDataBuffer(bufferName, buffer);
+}
 
-	function twiceLoaded(buffer) {
-			console.log("Audio File Loaded"); // readyState will be 2
-						device[current_sensor].setDataBuffer(bufferId, buffer);
-	}
+function updateBufferSelect(sensor) {
+
+    // Remove existing user buffer options
+    buffSelect[sensor].elt.querySelectorAll(".user-buffer").forEach(option => {
+        option.remove();
+    });
+
+    // Add the newly loaded filenames
+    userBufferNames[sensor].forEach((filename, index) => {
+        const option = document.createElement("option");
+        option.text = filename;
+        option.value = index + 7;  // User buffers start at 7
+        option.className = "user-buffer";
+
+        buffSelect[sensor].elt.add(option);
+    });
+}
+
 
   function midiChanged() {
     //let midiSelection = midiSelect[current_sensor].value();
@@ -557,59 +914,129 @@ function drawSensors(){
     // make input box
     p.strokeWeight(2);
     p.stroke(p.color(0, 102, 153));
-    p.line(30, 100, 300, 100);
-    p.line(30, 400, 300, 400);
-    p.line(30, 700, 300, 700);
-    p.line(30, 100, 30, 700);
-    p.line(300, 100, 300, 700);
+    //p.line((innerWidth/2)-150, (innerHeight-250), (innerWidth/2)+150, (innerHeight-250));
+    //p.line((innerWidth/2)-150, (innerHeight-30), (innerWidth/2)+150, (innerHeight-30));
 
-    p.textSize(16);
+    //p.line((innerWidth/2)-150, (innerHeight-250), (innerWidth/2)-150, (innerHeight-30));
+    //p.line((innerWidth/2)+150, (innerHeight-250), (innerWidth/2)+150, (innerHeight-30));
+
+    p.textSize(15);
     p.fill(0, 102, 153);
     p.strokeWeight(0);
-    p.textAlign(p.LEFT, p.CENTER);
-    p.text('master volume', 110, 345);
+    //p.textAlign(p.LEFT, p.CENTER);
+    //p.text('master volume', 110, 345);
 
 		p.textAlign(p.LEFT, p.TOP);
-		p.text('1. Click on centre circle to switch on the audio \n\n2. Click on the sensor number to connect and access the settings for each sensor \n\n3. Click on the grey squares below to turn on midi or buffer instrument', 50, 120, 240, 430);
+		p.text('1. Click on centre circle to switch on the audio \n\n2. Click on the sensor number to connect and access the settings for each sensor \n\n3. Click on the grey squares to turn on midi or buffer instrument', (innerWidth/2)-120, (innerHeight-220), 240, 430);
 
   }
 
 
-    function drawSensorSettings(){
+function drawSensorSettings() {
 
-      if(current_sensor!=null){
-        // make input box
-        p.textSize(24);
-        p.fill(0, 102, 153);
-        p.strokeWeight(0);
-        p.textAlign(p.CENTER, p.CENTER);
-				//console.log(sensor_nums[current_sensor]);
-        p.text('sensor '+sensor_nums[current_sensor], 165, 430);
+  const { margin, gap, boxWidth, boxHeight, scale } =
+    getSensorLayout();
 
-        //p.noFill();
-        if(midiOn[current_sensor]) p.fill(0, 202, 53);
-        else p.fill(50, 0, 0);
-        p.rect(75, 460, 70, 70);
+  p.strokeWeight(2);
+  p.textAlign(p.CENTER, p.CENTER);
+  p.textSize(24 * scale);
 
-        if(buffOn[current_sensor]) p.fill(0, 202, 53);
-        else p.fill(50, 0, 0);
-        p.rect(185, 460, 70, 70);
-      }
+  for (let i = 0; i < num_sensors; i++) {
 
-    }
+    // Determine column and row
+    const column = Math.floor(i / 4);
+    const row = i % 4;
 
-  function getInputs(){
+    // Box position
+    const x = column === 0
+      ? margin
+      : innerWidth - boxWidth - margin;
+
+    const y = margin+ row * boxHeight;
+
+    // Box outline
+    p.stroke(p.color(0, 102, 153));
+    p.noFill();
+    p.rect(x, y, boxWidth, boxHeight);
+
+    // Sensor label
+    p.noStroke();
+    p.fill(0, 102, 153);
+    p.text(
+      sensorNames[i],
+      x + boxWidth / 2,
+      y + 20 * scale
+    );
+
+    // Indicator dimensions and positions
+    const indicatorSize = Math.min(50 * scale, boxWidth * 0.3);
+    const indicatorY = y + 40 * scale;
+    const indicatorGap = 10 * scale;
+
+    const totalIndicatorsWidth =
+      2 * indicatorSize + indicatorGap;
+
+    const firstIndicatorX =
+      x + (boxWidth - totalIndicatorsWidth) / 2;
+
+    // MIDI indicator
+		// label
+		p.noStroke();
+		p.fill(0, 102, 153);
+		p.textAlign(p.CENTER, p.CENTER);
+
+		// MIDI label
+		p.noStroke();
+		p.fill(0, 102, 153);
+		p.text(
+		  'MIDI',
+		  firstIndicatorX - (2 * indicatorGap) - (indicatorSize / 2),
+		  indicatorY + (indicatorSize / 2)
+		);
+
+		// MIDI indicator
+		p.fill(midiOn[i] ? p.color(0, 202, 53) : p.color(50, 0, 0));
+		p.rect(
+		  firstIndicatorX,
+		  indicatorY,
+		  indicatorSize,
+		  indicatorSize
+		);
+
+		// Buffer indicator
+		p.fill(buffOn[i] ? p.color(0, 202, 53) : p.color(50, 0, 0));
+		p.rect(
+		  firstIndicatorX + indicatorSize + indicatorGap,
+		  indicatorY,
+		  indicatorSize,
+		  indicatorSize
+		);
+
+		// Buffer label
+		p.noStroke();
+		p.fill(0, 102, 153);
+		p.text(
+		  'Buffer',
+		  firstIndicatorX + (2 * indicatorSize) + (3 * indicatorGap) + (indicatorSize / 2),
+		  indicatorY + (indicatorSize / 2)
+		);
+
+  }
+}
+
+function getInputs(){
     // Use the slider as a grayscale value.
-      let g = slider.value();
+      //let g = slider.value();
       //if(g!=0) sendToMax("volume",Number(g));
-      setVolume(g);
+      //setVolume(g);
 
       if(current_sensor!=null) {
         g = midiVol[current_sensor].value();
         sendToMax(current_sensor, "midi_vol", g);
-
-        g = buffVol[current_sensor].value();
         sendToMax(current_sensor, "buff_vol", g);
+
+				//g = buffVol[current_sensor].value();
+        //sendToMax(current_sensor, "buff_vol", g);
       }
 
   }
@@ -665,73 +1092,117 @@ function drawCircularBar(value, maxValue, radius, thickness, bottom = false){
 	}
 }
 
-  p.mousePressed = function() {
+p.mousePressed = function() {
 
-		if (loading==num_sensors) {   // No mouse press until all devices loaded
+  if (loading == num_sensors) {
 
-	    for(i=0; i<num_sensors; i++) {
-	      let x = 100+250*p.sin(i*(p.TWO_PI/num_sensors)); //calculate xPos
-	      let y = 250*p.cos(i*(p.TWO_PI/num_sensors)); //calculate yPos
-	      //console.log('mouse clicked at x:'+p.mouseX+' y:'+p.mouseY);
-	      if(p.mouseX>(((innerWidth/2)+x)-50) && p.mouseX<(((innerWidth/2)+x)+50) && p.mouseY>(((innerHeight/2)-y)-50) && p.mouseY<(((innerHeight/2)-y)+50)) {
-	        //console.log('mouse clicked in circle '+ i);
-	        if(current_sensor) {
-	          midiSelect[current_sensor].hide();   //hide the previous sensor selectors
-	          buffSelect[current_sensor].hide();
-	          midiVol[current_sensor].hide();
-	          buffVol[current_sensor].hide();
-			  scaleSelect[current_sensor].hide();
-			  loadFile[current_sensor].hide();
-	        }
-	        current_sensor=i;
-	        console.log("Sensor selected: "+sensor_nums[i]);
-	        //console.log(midiSelect[current_sensor].selected());
-	        connectAndStartNotify(i);
+		let scale1 = getCircleScale();
 
-	        midiSelect[current_sensor].show();
-	        midiSelect[current_sensor].value(midiSelect[current_sensor].value());
-	        buffSelect[current_sensor].show();
-	        buffSelect[current_sensor].value(buffSelect[current_sensor].value());
-	        midiVol[current_sensor].show();
-	        buffVol[current_sensor].show();
-					scaleSelect[current_sensor].show();
-					scaleSelect[current_sensor].value(scaleSelect[current_sensor].value());
-					loadFile[current_sensor].show();
-	      };
-	    }
 
-	    if(p.mouseX>((100+innerWidth/2)-innerHeight/12) && p.mouseX<((100+innerWidth/2)+innerHeight/12) && p.mouseY>((innerHeight/2)-innerHeight/12) && p.mouseY<((innerHeight/2)+innerHeight/12)) {
-	      //console.log("mouse clicked in centre circle");
-	      startAudio();
-				slider.show();
-	    };
+    // Keep original circular sensor selection unchanged
+    for (let i = 0; i < num_sensors; i++) {
+			let x = (innerWidth/7) * scale1 * p.sin(i * (p.TWO_PI / num_sensors));
+			let y = (innerHeight/6) * scale1 * p.cos(i * (p.TWO_PI / num_sensors));
 
-	    if(p.mouseX>80&&p.mouseX<150&&p.mouseY>460&&p.mouseY<530) {
-	      if(midiOn[current_sensor]==0) {
-	        console.log('midi on '+sensor_nums[current_sensor]);
-	        sendToMax(current_sensor, "midi_on", 1);
-	        midiOn[current_sensor]=1;
-	      } else {
-	        console.log('midi off '+sensor_nums[current_sensor]);
-	        sendToMax(current_sensor, "midi_on", 0);
-	        midiOn[current_sensor]=0;
-	      }
-	      //sendToMax('midi_on')
-	    }
-	    if(p.mouseX>180&&p.mouseX<250&&p.mouseY>460&&p.mouseY<530) {
-	      if(buffOn[current_sensor]==0) {
-	        console.log('buff on '+sensor_nums[current_sensor]);
-	        sendToMax(current_sensor, "buff_on", 1);
-	        buffOn[current_sensor]=1;
-	      } else {
-	        console.log('buff off '+sensor_nums[current_sensor]);
-	        sendToMax(current_sensor, "buff_on", 0);
-	        buffOn[current_sensor]=0;
-	      }
-	    }
-		}
+      if (
+        p.mouseX > (((innerWidth / 2) + x) - 50) &&
+        p.mouseX < (((innerWidth / 2) + x) + 50) &&
+        p.mouseY > (((innerHeight / 2) - y) - 50) &&
+        p.mouseY < (((innerHeight / 2) - y) + 50)
+      ) {
+
+        current_sensor = i;
+        console.log("Sensor selected: " + sensor_nums[i]);
+
+        connectAndStartNotify(i);
+
+        midiSelect[current_sensor].show();
+        //midiSelect[current_sensor].value(midiSelect[current_sensor].value());
+        buffSelect[current_sensor].show();
+        //buffSelect[current_sensor].value(buffSelect[current_sensor].value());
+        midiVol[current_sensor].show();
+        //buffVol[current_sensor].show();
+        scaleSelect[current_sensor].show();
+        //scaleSelect[current_sensor].value(scaleSelect[current_sensor].value());
+        fileButton[current_sensor].show();
+				folderButton[current_sensor].show();
+      }
+    }
+
+		const circleRadius = (innerHeight / 6) * scale1 / 2;
+
+//innerWidth / 2, innerHeight / 2 - 50
+//(innerHeight / 6) * scale
+    // Keep original central audio start control unchanged
+    if (
+      p.mouseX > ((innerWidth / 2) - circleRadius) &&
+      p.mouseX < ((innerWidth / 2) + circleRadius) &&
+      p.mouseY > (((innerHeight / 2)-50) - circleRadius) &&
+      p.mouseY < (((innerHeight / 2)-50) + circleRadius)
+    ) {
+      console.log("Starting Audio");
+      startAudio();
+      setVolume(1.0);
+    }
+
+    // Updated MIDI and buffer indicator hit detection
+    const { margin, boxWidth, boxHeight, scale } = getSensorLayout();
+
+    for (let i = 0; i < num_sensors; i++) {
+
+      const column = Math.floor(i / 4);
+      const row = i % 4;
+
+      const x = column === 0
+        ? margin
+        : innerWidth - boxWidth - margin;
+
+      const y = margin + row * boxHeight;
+
+      const indicatorSize = Math.min(50 * scale, boxWidth * 0.3);
+      const indicatorY = y + 50 * scale;
+      const indicatorGap = 10 * scale;
+
+      const totalIndicatorsWidth = 2 * indicatorSize + indicatorGap;
+      const firstIndicatorX = x + (boxWidth - totalIndicatorsWidth) / 2;
+
+      // MIDI indicator: left square
+      if (
+        p.mouseX >= firstIndicatorX &&
+        p.mouseX <= firstIndicatorX + indicatorSize &&
+        p.mouseY >= indicatorY &&
+        p.mouseY <= indicatorY + indicatorSize
+      ) {
+        midiOn[i] = midiOn[i] ? 0 : 1;
+
+        console.log('midi ' + (midiOn[i] ? 'on ' : 'off ') + sensor_nums[i]);
+
+        sendToMax(i, "midi_on", midiOn[i]);
+        break;
+      }
+
+      // Buffer indicator: right square
+      const buffX = firstIndicatorX + indicatorSize + indicatorGap;
+
+      if (
+        p.mouseX >= buffX &&
+        p.mouseX <= buffX + indicatorSize &&
+        p.mouseY >= indicatorY &&
+        p.mouseY <= indicatorY + indicatorSize
+      ) {
+        buffOn[i] = buffOn[i] ? 0 : 1;
+
+        console.log('buff ' + (buffOn[i] ? 'on ' : 'off ') + sensor_nums[i]);
+
+        sendToMax(i, "buff_on", buffOn[i]);
+        break;
+      }
+    }
   }
+}
 };
+
+
 
 let myp5 = new p5(s);
 
@@ -759,7 +1230,7 @@ async function main() { // Note that main is an async function to support async 
 
 
     // RNBO Device Setup
-		for (var i=0; i<num_sensors; i++) {
+		for (let i=0; i<num_sensors; i++) {
 
 			console.log("Creating RNBO device " + i);
 
@@ -771,11 +1242,11 @@ async function main() { // Note that main is an async function to support async 
 			const results = await device[i].loadDataBufferDependencies(dependencies);
 
 			results.forEach(result => {
-    	if (result.type === "success") {
-        console.log(`Successfully loaded buffer with id ${result.id}`);
-    	} else {
-        console.log(`Failed to load buffer with id ${result.id}, ${result.error}`);
-    	}
+		    	if (result.type === "success") {
+		        console.log(`Successfully loaded buffer with id ${result.id}`);
+		    	} else {
+		        console.log(`Failed to load buffer with id ${result.id}, ${result.error}`);
+		    	}
 			});
 
 
@@ -783,9 +1254,29 @@ async function main() { // Note that main is an async function to support async 
 //	        await device[0].loadDataBufferDependencies(dependencies);
 			device[i].node.connect(outputNode);
 
-	  	device[i].parameters.forEach(parameter => {
+	  		device[i].parameters.forEach(parameter => {
 			      console.log(parameter.name);
 			});
+
+			const param = device[i].parametersById.get("midi_inst");
+    		if (param) {
+        		param.changeEvent.subscribe((value) => {
+            	//console.log('Parameter changed on device ' + i + ': ' + value);
+            	if (midiSelect[i]) {
+                	midiSelect[i].selected(String(Math.round(value)));
+            	}
+        		});
+    		}
+
+			const param1 = device[i].parametersById.get("buff_inst");
+    		if (param1) {
+        		param1.changeEvent.subscribe((value) => {
+            	//console.log('Parameter changed on device ' + i + ': ' + value);
+            	if (buffSelect[i]) {
+                	buffSelect[i].selected(String(Math.round(value)));
+            	}
+        		});
+    		}
 
 			loading+=1;
 			console.log("Loaded " + loading + " out of " + num_sensors);
